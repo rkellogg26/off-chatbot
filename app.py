@@ -6,6 +6,7 @@ Deployed on Render
 from flask import Flask, render_template, request, jsonify
 import os
 from chatbot import KFFChatbot
+from keep_alive import KeepAlive
 
 app = Flask(__name__)
 
@@ -15,6 +16,10 @@ try:
 except Exception as e:
     print(f"Error initializing chatbot: {e}")
     chatbot = None
+
+# Initialize keep-alive service
+keep_alive = KeepAlive(interval_minutes=10)
+keep_alive.start()
 
 
 @app.route('/')
