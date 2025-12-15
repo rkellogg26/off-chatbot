@@ -44,26 +44,39 @@ class KFFChatbot:
 
         self.client = self.anthropic.Anthropic(api_key=self.api_key)
 
-    def search_kff_sources(self, query: str, num_sources: int = 5) -> List[dict]:
+    def search_kff_sources(self, query: str, num_sources: int = 5, specific_urls: List[str] = None) -> List[dict]:
         """
         Search KFF.org for relevant articles.
 
         Args:
             query: User's question or search query
             num_sources: Number of sources to retrieve
+            specific_urls: Optional list of specific KFF.org URLs to fetch
 
         Returns:
             List of article data dictionaries
         """
-        print(f"Searching KFF.org for: {query}")
-        search_results = self.searcher.search(query, max_results=num_sources)
-
         articles = []
-        for result in search_results:
-            print(f"  Fetching: {result['title']}")
-            article = self.searcher.fetch_article_content(result['url'])
-            if article and article['content']:
-                articles.append(article)
+
+        # If specific URLs provided, fetch those first
+        if specific_urls:
+            for url in specific_urls:
+                if 'kff.org' in url:
+                    print(f"  Fetching specific URL: {url}")
+                    article = self.searcher.fetch_article_content(url)
+                    if article and article['content']:
+                        articles.append(article)
+
+        # If we don't have enough articles, search for more
+        if len(articles) < num_sources:
+            print(f"Searching KFF.org for: {query}")
+            search_results = self.searcher.search(query, max_results=num_sources - len(articles))
+
+            for result in search_results:
+                print(f"  Fetching: {result['title']}")
+                article = self.searcher.fetch_article_content(result['url'])
+                if article and article['content']:
+                    articles.append(article)
 
         return articles
 

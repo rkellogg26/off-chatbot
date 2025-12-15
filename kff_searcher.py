@@ -50,7 +50,10 @@ class KFFSearcher:
         """
         self._rate_limit()
 
-        # KFF.org uses a search parameter 's' for queries
+        # Try multiple search approaches
+        results = []
+
+        # Approach 1: Use KFF's site search
         search_url = f"{self.BASE_URL}/?s={quote_plus(query)}"
 
         try:
@@ -58,23 +61,39 @@ class KFFSearcher:
             response.raise_for_status()
 
             soup = BeautifulSoup(response.text, 'html.parser')
-            results = []
 
-            # Find search result articles
-            # KFF.org structure may vary, this is a general approach
-            articles = soup.find_all('article', limit=max_results)
+            # Find search result articles - try multiple selectors
+            articles = soup.find_all('article', limit=max_results * 2)
+
+            # Also try finding links in search results
+            if not articles:
+                # Look for result containers
+                search_results = soup.find_all(['div', 'li'], class_=lambda x: x and ('result' in x.lower() or 'post' in x.lower()))
+                articles = search_results[:max_results * 2]
 
             for article in articles:
                 # Try to extract title and link
-                title_elem = article.find(['h2', 'h3', 'h4'])
-                link_elem = title_elem.find('a') if title_elem else None
+                title_elem = article.find(['h2', 'h3', 'h4', 'a'])
+                link_elem = None
+
+                if title_elem:
+                    if title_elem.name == 'a':
+                        link_elem = title_elem
+                    else:
+                        link_elem = title_elem.find('a')
 
                 if link_elem and link_elem.get('href'):
                     title = link_elem.get_text(strip=True)
                     url = urljoin(self.BASE_URL, link_elem['href'])
 
+                    # Skip if not a kff.org URL
+                    if 'kff.org' not in url:
+                        continue
+
                     # Try to get snippet/excerpt
                     snippet_elem = article.find(['p', 'div'], class_=lambda x: x and ('excerpt' in x.lower() or 'summary' in x.lower()))
+                    if not snippet_elem:
+                        snippet_elem = article.find('p')
                     snippet = snippet_elem.get_text(strip=True) if snippet_elem else ""
 
                     results.append({
@@ -83,11 +102,69 @@ class KFFSearcher:
                         'snippet': snippet
                     })
 
-            return results
+                    if len(results) >= max_results:
+                        break
 
         except requests.RequestException as e:
             print(f"Error searching KFF.org: {e}")
-            return []
+
+        # Approach 2: If no results, try using Google search for site:kff.org
+        if len(results) < max_results:
+            google_results = self._google_search(query, max_results - len(results))
+            results.extend(google_results)
+
+        return results[:max_results]
+
+    def _google_search(self, query: str, max_results: int) -> List[Dict[str, str]]:
+        """
+        Use Google to search for KFF.org content.
+
+        Args:
+            query: Search query
+            max_results: Maximum results to return
+
+        Returns:
+            List of search results
+        """
+        results = []
+        try:
+            # Use Google search with site: operator
+            search_query = f"site:kff.org {query}"
+            google_url = f"https://www.google.com/search?q={quote_plus(search_query)}"
+
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+            }
+
+            self._rate_limit()
+            response = requests.get(google_url, headers=headers, timeout=10)
+            response.raise_for_status()
+
+            soup = BeautifulSoup(response.text, 'html.parser')
+
+            # Find Google search results
+            search_divs = soup.find_all('div', class_='g')
+
+            for div in search_divs[:max_results]:
+                link = div.find('a')
+                if link and link.get('href'):
+                    url = link['href']
+                    if 'kff.org' in url and url.startswith('http'):
+                        title_elem = div.find('h3')
+                        title = title_elem.get_text(strip=True) if title_elem else url
+
+                        snippet_elem = div.find('div', class_=lambda x: x and 'VwiC3b' in str(x))
+                        snippet = snippet_elem.get_text(strip=True) if snippet_elem else ""
+
+                        results.append({
+                            'title': title,
+                            'url': url,
+                            'snippet': snippet
+                        })
+        except Exception as e:
+            print(f"Google search fallback failed: {e}")
+
+        return results
 
     def fetch_article_content(self, url: str) -> Optional[Dict[str, str]]:
         """
@@ -115,16 +192,46 @@ class KFFSearcher:
             date_elem = soup.find('time') or soup.find(class_=lambda x: x and 'date' in x.lower())
             date = date_elem.get_text(strip=True) if date_elem else "Unknown Date"
 
-            # Extract main content
-            # KFF articles are typically in article tags or main content divs
-            content_elem = soup.find('article') or soup.find('div', class_=lambda x: x and ('content' in x.lower() or 'entry' in x.lower()))
+            # Extract main content - try multiple approaches
+            content = ""
+
+            # Approach 1: Look for article tag
+            content_elem = soup.find('article')
+            if not content_elem:
+                # Approach 2: Look for main content div
+                content_elem = soup.find('div', class_=lambda x: x and ('content' in x.lower() or 'entry' in x.lower()))
+            if not content_elem:
+                # Approach 3: Look for main tag
+                content_elem = soup.find('main')
 
             if content_elem:
                 # Get all paragraphs from the content
                 paragraphs = content_elem.find_all('p')
                 content = '\n\n'.join([p.get_text(strip=True) for p in paragraphs if p.get_text(strip=True)])
-            else:
-                content = ""
+
+                # Also extract text from divs if it's a data tracker/dashboard
+                if len(content) < 200:  # Not much paragraph content, might be a dashboard
+                    # Get all text content
+                    all_text_elements = content_elem.find_all(['p', 'li', 'div', 'span'], string=True)
+                    all_text = []
+                    for elem in all_text_elements:
+                        text = elem.get_text(strip=True)
+                        if text and len(text) > 20:  # Skip very short snippets
+                            all_text.append(text)
+                    if all_text:
+                        content = '\n\n'.join(all_text[:100])  # Limit to avoid huge dumps
+
+            # If still no content, try getting all visible text
+            if not content:
+                # Remove script and style elements
+                for script in soup(['script', 'style', 'nav', 'header', 'footer']):
+                    script.decompose()
+
+                # Get text
+                text = soup.get_text()
+                lines = (line.strip() for line in text.splitlines())
+                chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
+                content = '\n\n'.join(chunk for chunk in chunks if chunk)[:5000]  # Limit size
 
             return {
                 'title': title,
