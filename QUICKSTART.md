@@ -1,91 +1,137 @@
-# Quick Start Guide - Deploy in 5 Minutes
+# Quick Start: Keep Your App Alive
 
-## Prerequisites
-- GitHub account
-- Render account (free tier works fine)
-- Anthropic API key ([get one here](https://console.anthropic.com/))
+Your app is deployed on Render and will go to sleep after 15 minutes of inactivity. Here's how to keep it awake using your own computer.
 
-## Step 1: Push to GitHub (2 minutes)
+## Step 1: Get Your Render URL
 
-Your code is already committed locally. Now push it to GitHub:
+1. Go to your Render dashboard: https://dashboard.render.com
+2. Click on your `kff-chatbot` service
+3. Copy the URL (looks like `https://kff-chatbot-xxxx.onrender.com`)
 
-1. **Create a new GitHub repository:**
-   - Go to https://github.com/new
-   - Repository name: `kff-chatbot`
-   - Make it Public or Private (your choice)
-   - **Do NOT** check "Initialize with README" (we already have one)
-   - Click "Create repository"
+## Step 2: Choose Your Script
 
-2. **Push your code:**
+You have two options - use whichever you prefer:
+
+### Option A: Python Script (Recommended - works everywhere)
+
+1. **Edit the script:**
    ```bash
    cd /Users/ryankellogg/Documents/claude/kff_chatbot
-   git remote add origin https://github.com/YOUR_USERNAME/kff-chatbot.git
-   git push -u origin main
+   nano ping_keep_alive.py
    ```
-   Replace `YOUR_USERNAME` with your actual GitHub username.
 
-## Step 2: Deploy to Render (3 minutes)
+2. **Update the URL:**
+   Find this line:
+   ```python
+   APP_URL = "https://YOUR-APP-NAME.onrender.com/health"
+   ```
+   Replace with your actual URL:
+   ```python
+   APP_URL = "https://kff-chatbot-xxxx.onrender.com/health"
+   ```
+   Save (Ctrl+O, Enter, Ctrl+X)
 
-1. **Sign in to Render:**
-   - Go to https://render.com
-   - Sign in with GitHub
+3. **Run the script:**
+   ```bash
+   python ping_keep_alive.py
+   ```
 
-2. **Create new Web Service:**
-   - Click "New +" → "Web Service"
-   - Click "Connect" next to your `kff-chatbot` repository
-   - If you don't see it, click "Configure account" to grant Render access
+### Option B: Bash Script (Mac/Linux only)
 
-3. **Configure the service:**
-   - **Name**: `kff-chatbot` (or whatever you prefer)
-   - Render auto-detects settings from `render.yaml`, so you should see:
-     - **Build Command**: `pip install -r requirements.txt`
-     - **Start Command**: `gunicorn app:app`
-   - **Instance Type**: Free
+1. **Edit the script:**
+   ```bash
+   nano ping_keep_alive.sh
+   ```
 
-4. **Add environment variable:**
-   - Scroll to "Environment Variables"
-   - Click "Add Environment Variable"
-   - **Key**: `ANTHROPIC_API_KEY`
-   - **Value**: Paste your Anthropic API key
-   - Click "Add"
+2. **Update the URL:**
+   Find this line:
+   ```bash
+   APP_URL="https://YOUR-APP-NAME.onrender.com/health"
+   ```
+   Replace with your actual URL
 
-5. **Deploy:**
-   - Click "Create Web Service"
-   - Wait 2-3 minutes for deployment
+3. **Run the script:**
+   ```bash
+   ./ping_keep_alive.sh
+   ```
 
-6. **Access your chatbot:**
-   - Once deployed, you'll see a URL like: `https://kff-chatbot.onrender.com`
-   - Click it to access your chatbot!
+## Step 3: Keep It Running
 
-## Done!
-
-You now have a live chatbot that answers questions using only KFF.org sources!
-
-## Try These Questions:
-- "What is Medicare?"
-- "How does the Affordable Care Act work?"
-- "What are the latest trends in health insurance coverage?"
-- "Tell me about Medicaid expansion"
-
-## Important Notes:
-
-### Free Tier Behavior
-- Render's free tier spins down after 15 minutes of inactivity
-- First request after inactivity takes 30-60 seconds to wake up
-- This is normal and expected on free tier
-
-### Updating Your App
-Whenever you make changes:
-```bash
-git add .
-git commit -m "Description of changes"
-git push
+The script will ping your app every 14 minutes. You'll see output like:
 ```
-Render automatically redeploys!
+✅ [2024-12-16 15:30:00] Ping #1: SUCCESS (HTTP 200)
+✅ [2024-12-16 15:44:00] Ping #2: SUCCESS (HTTP 200)
+```
 
-### Troubleshooting
-If you see "Chatbot not initialized":
-- Check that `ANTHROPIC_API_KEY` is set in Render dashboard
-- Go to your service → Settings → Environment → verify the key is there
+**Important:** Keep this terminal window open! If you close it, the pings stop.
 
-Need more help? See `DEPLOYMENT.md` for detailed instructions.
+## Running in Background (Optional)
+
+If you want to close the terminal but keep pinging:
+
+**On Mac/Linux:**
+```bash
+nohup python ping_keep_alive.py > keep_alive.log 2>&1 &
+```
+
+To stop it later:
+```bash
+ps aux | grep ping_keep_alive
+kill <PID>
+```
+
+**On Windows:**
+- Use Task Scheduler to run `python ping_keep_alive.py` on startup
+- Or just keep a terminal window minimized
+
+## Troubleshooting
+
+**"FAILED" messages:**
+- Check that your Render URL is correct
+- Make sure your app is deployed on Render
+- Verify the URL ends with `/health`
+
+**Script stops:**
+- Your computer went to sleep (disable sleep or use a server)
+- You closed the terminal (run in background instead)
+
+## Alternative: Auto-Start on Computer Startup
+
+### Mac (using launchd):
+
+1. Create a plist file:
+   ```bash
+   nano ~/Library/LaunchAgents/com.kff.keepalive.plist
+   ```
+
+2. Add this content (update the paths):
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+       <key>Label</key>
+       <string>com.kff.keepalive</string>
+       <key>ProgramArguments</key>
+       <array>
+           <string>/usr/bin/python3</string>
+           <string>/Users/ryankellogg/Documents/claude/kff_chatbot/ping_keep_alive.py</string>
+       </array>
+       <key>RunAtLoad</key>
+       <true/>
+       <key>KeepAlive</key>
+       <true/>
+   </dict>
+   </plist>
+   ```
+
+3. Load it:
+   ```bash
+   launchctl load ~/Library/LaunchAgents/com.kff.keepalive.plist
+   ```
+
+Now it will auto-start when you log in!
+
+## What's Your Render URL?
+
+Once you tell me your Render URL, I can update the scripts for you automatically!
